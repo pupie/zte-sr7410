@@ -278,6 +278,11 @@ def main():
     args = parser.parse_args()
     try:
         ssh = SSH(args.client_dir.expanduser())
+        # Every action except install runs scripts under BASE; without this check a
+        # missing install surfaces as a misleading "SSH operation failed (exit 127)".
+        if args.action != "install" and \
+                ssh.run("test -f " + BASE + "/VERSION && echo yes || echo no").strip() != b"yes":
+            parser.exit(1, "Larktun 未安装（" + BASE + " 不存在）；需要时先运行 install。\n")
         if args.action == "install":
             install(ssh, args.cache_dir.expanduser(), args.latest)
         elif args.action == "login":
@@ -310,8 +315,9 @@ def main():
             ssh.run(CLI + " serve reset")
             print("已清除此节点的全部 Serve 映射；SSH 局域网访问不变。")
         elif args.action == "uninstall":
-            ssh.run(BASE + "/uninstall.sh", timeout=30)
-            print("已卸载 Larktun 并删除本机登录状态；请到控制台清理对应节点。SSH 保留。")
+            # logout (up to 15 s) plus stop (up to 15 s) before removal.
+            ssh.run(BASE + "/uninstall.sh", timeout=60)
+            print("已卸载 Larktun：已尝试登出，并删除本机登录状态；控制台中的旧节点可另行删除。SSH 保留。")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"停止：{exc}\n")
 

@@ -75,6 +75,22 @@ class LarktunTests(unittest.TestCase):
                     download(item_for(data), ["https://example.invalid/"], path)
                 network.assert_not_called()
 
+    def test_actions_report_missing_install_without_running_scripts(self):
+        from sr7410 import larktun
+        for action in ("stop", "start", "status", "uninstall"):
+            ssh = Recorder()
+            ssh.run = lambda command, data=None, timeout=30, calls=ssh.calls: \
+                calls.append((command, data)) or b"no\n"
+            with patch.object(larktun, "SSH", return_value=ssh), \
+                    patch("sys.argv", ["larktun_tool.py", action]), \
+                    patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                with self.assertRaises(SystemExit) as exited:
+                    larktun.main()
+            self.assertEqual(exited.exception.code, 1)
+            self.assertIn("未安装", stderr.getvalue())
+            self.assertEqual(len(ssh.calls), 1, action)
+            self.assertIn("/VERSION", ssh.calls[0][0])
+
     def test_auth_key_only_on_encrypted_stdin_and_ram_file_is_cleaned(self):
         ssh = Recorder()
         key = secrets.token_hex(24)

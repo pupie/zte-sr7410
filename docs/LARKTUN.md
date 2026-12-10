@@ -271,7 +271,7 @@ python scripts/larktun_tool.py reset-serve
 python scripts/larktun_tool.py uninstall
 ~~~
 
-卸载停止本工具守护进程、删除程序与节点身份，保留 SSH 及其共享自启入口；留下的钩子因标记不存在，不会启动 Larktun。控制台中的旧节点可另行删除。
+卸载先在守护进程仍运行时执行 logout（最多等待 15 秒，失败不影响卸载），让控制台立即把节点标为离线而不是等待超时；随后停止本工具守护进程、删除程序与节点身份，保留 SSH 及其共享自启入口；留下的钩子因标记不存在，不会启动 Larktun。控制台中的旧节点可另行删除。未安装时，除 install 外的命令会直接提示“Larktun 未安装”。
 
 完整回退顺序是 **Larktun → SSH → 恢复自己的原始配置**。不要直接删除系统 libc、原厂组件、/dev 或仍被其他软件使用的路径。
 
