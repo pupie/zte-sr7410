@@ -13,6 +13,16 @@ VPN = '{title:ri.vpn_001,component:function(){return x},name:"vpn",showSubPage:!
 WOL_JS = "window.SR7410_WOL=function(){};\n"
 
 
+class StatusTest(unittest.TestCase):
+    def test_not_installed_reports_cleanly_without_calling_missing_scripts(self):
+        ssh = mock.Mock()
+        ssh.run.return_value = b"no\n"
+        with mock.patch("builtins.print") as printed:
+            self.assertFalse(wol.status(ssh))
+        ssh.run.assert_called_once()
+        printed.assert_called_once_with("网络唤醒未安装")
+
+
 class PatchAppJsTest(unittest.TestCase):
     def test_prepends_component_and_adds_route_after_vpn(self):
         patched = wol.patch_app_js("subitems:[" + VPN + "]}", WOL_JS)

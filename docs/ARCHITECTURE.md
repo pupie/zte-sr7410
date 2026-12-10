@@ -63,7 +63,7 @@ Larktun 卸载删除自己的程序、RAM 文件及节点状态，保留 SSH，�
 
 原厂网页由只读根分区上的 Vue 编译包（app.js）、Lua 字节码框架（thinklua）与数据模块（webmodules）组成；“应用”页的子项写死在 app.js 的路由表中，后端 `_type=vueData` 请求按 `page_mgr/srp_table_conf.lua` 白名单把 `_tag` 映射到数据文件，并由白名单项决定是否要求登录。
 
-前端：电脑端校验原厂 app.js 的 SHA256，将页面组件（router/wol/wol.js）前置到文件开头，并仅在“VPN”路由项之后插入一项“网络唤醒”。组件通过 webpack 运行时复用原厂表格、新建按钮、提交结果组件、混入、请求函数与语言包，因此样式与交互和原厂子页一致。未修改 index.html；替换后文件大小与时间变化使 ETag 改变，浏览器会自动取回新文件。
+前端：电脑端校验原厂 app.js 的 SHA256，将页面组件（router/wol/wol.js）前置到文件开头，并仅在“VPN”路由项之后插入一项“网络唤醒”。组件通过 webpack 运行时复用原厂表格、新建按钮、提交结果组件、混入、请求函数与语言包，因此样式与交互和原厂子页一致。未修改 index.html；替换后 ETag 会改变，但服务器不发 Cache-Control，部分浏览器不重新验证而沿用缓存中的原厂文件，需要清除缓存（见 README 第 12 节）。
 
 后端：原厂 srp 白名单管理器在首次加载时以 `pcall(require)` 尝试读取 `page_mgr.srp_table_modifier`，该文件固件中不存在。工具在 RAM 中复制 page_mgr 目录并加入此修改器，以 bind mount 覆盖原目录，原厂文件本身不变。修改器调用幂等的 register.lua 登记 `sr7410_wol_data`（needLogin=true），数据文件为 /Plugin/sr7410-wol/wol_data.lua。
 

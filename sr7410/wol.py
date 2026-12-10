@@ -168,6 +168,10 @@ def enable_autostart(ssh):
 
 
 def status(ssh):
+    installed = ssh.run("test -f " + BASE + "/VERSION && echo yes || echo no").strip() == b"yes"
+    if not installed:
+        print("网络唤醒未安装")
+        return False
     targets = (APP_JS, PAGES, HEARTBEAT)
     condition = " || ".join('$2 == "' + target + '"' for target in targets)
     mounts = ssh.run("awk '" + condition + " {print $2}' /proc/mounts").decode().split()
@@ -196,7 +200,7 @@ def main():
             install(ssh, args.cache_dir.expanduser(), args.latest)
         elif args.action == "status":
             if not status(ssh):
-                parser.exit(1, "网页覆盖未生效；可运行 start。\n")
+                parser.exit(1, "网页覆盖未生效；已安装时可运行 start，未安装时运行 install。\n")
         elif args.action == "enable-autostart":
             enable_autostart(ssh)
         elif args.action == "disable-autostart":
