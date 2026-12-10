@@ -176,7 +176,7 @@ def install(args, shell, lan, user):
         connection.close()
         raise ValueError("The selected SSH port is already in use; select --ssh-port or use the existing server")
     with tempfile.TemporaryDirectory(prefix="sr7410-build-") as temp:
-        archive = build(Path(temp) / "runtime.tar.gz", args.cache_dir)
+        archive = build(Path(temp) / "runtime.tar.gz", args.cache_dir, args.latest)
         files, links = {}, {}
         with tarfile.open(archive) as source:
             for member in source:
@@ -263,6 +263,8 @@ def main():
     parser.add_argument("--identity", type=Path, help="电脑上的匹配私钥路径；私钥永不上传")
     parser.add_argument("--client-dir", type=Path, default=Path("private/ssh"))
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/entware"))
+    parser.add_argument("--latest", action="store_true",
+                        help="install-ssh 忽略 entware.lock.json，使用 Entware 当前最新包（未经设备实测）")
     parser.add_argument("--bind-address", help="电脑用于临时 HTTP 传输的 LAN 地址，通常自动检测")
     args = parser.parse_args()
     for name in ("config", "public_key", "identity", "client_dir", "cache_dir"):

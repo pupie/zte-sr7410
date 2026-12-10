@@ -7,7 +7,7 @@ import unittest
 import subprocess
 from unittest.mock import patch
 from sr7410.boot import HOOK, MONITOR, make_boot_bundle
-from sr7410.runtime import fetch, package_files, relocate, write_archive
+from sr7410.runtime import fetch, latest_packages, package_files, relocate, write_archive
 
 
 def archive(items):
@@ -68,6 +68,24 @@ class RuntimeTests(unittest.TestCase):
     def test_unknown_binary_is_never_patched(self):
         with self.assertRaisesRegex(ValueError, "upstream binary"):
             relocate("sbin/dropbear", b"/opt/lib fake ELF")
+
+    def test_latest_relocates_new_build_but_keeps_path_count_checks(self):
+        data = b"/opt/lib/a\0/opt/lib/b\0/opt/lib\0/opt/etc/x\0/opt/etc/y\0/opt/etc/z\0"
+        result = relocate("sbin/dropbear", data, latest=True)
+        self.assertEqual(len(result), len(data))
+        self.assertNotIn(b"/opt/", result)
+        with self.assertRaisesRegex(ValueError, "relocation counts"):
+            relocate("sbin/dropbear", b"/opt/lib only once", latest=True)
+
+    def test_latest_packages_reads_current_index_entries(self):
+        index = (b"Package: dropbear\nVersion: 2\nFilename: dropbear_2.ipk\nSHA256sum: AB\n"
+                 b"Description: multi\n line\n\nPackage: libc\nFilename: libc.ipk\nSHA256sum: cd\n")
+        with patch("sr7410.runtime.download_bytes", return_value=index):
+            found = latest_packages(["libc", "dropbear"], "https://mirror.invalid/")
+            self.assertEqual([p["filename"] for p in found], ["libc.ipk", "dropbear_2.ipk"])
+            self.assertEqual(found[1]["sha256"], "ab")
+            with self.assertRaisesRegex(ValueError, "missing"):
+                latest_packages(["libssp"], "https://mirror.invalid/")
 
     def test_ipk_only_reads_allowlist(self):
         payload = archive([("../../outside", b"evil", 0o755),

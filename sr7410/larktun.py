@@ -71,12 +71,12 @@ def stage(ssh):
             pass
 
 
-def install(ssh, cache_dir: Path):
+def install(ssh, cache_dir: Path, latest=False):
     ssh.run("test \"$(id -u)\" = 0 && test \"$(uname -m)\" = aarch64 && "
             "test -f " + SSH_BASE + "/VERSION && "
             "test ! -e " + BASE + " && test ! -L " + BASE + " && test ! -e /Plugin/larktun")
     with tempfile.TemporaryDirectory(prefix="sr7410-larktun-build-") as temporary:
-        archive = build(Path(temporary) / "runtime.tar.gz", cache_dir)
+        archive = build(Path(temporary) / "runtime.tar.gz", cache_dir, latest)
         with stage(ssh) as remote:
             print("通过 SSH 上传运行包（仅公开程序与证书，不含登录状态）...", flush=True)
             ssh.upload(remote + "/payload.tar.gz", archive.read_bytes())
@@ -268,6 +268,8 @@ def main():
                                          "withdraw-subnet", "subnet-status"))
     parser.add_argument("--client-dir", type=Path, default=Path("private/ssh"))
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/larktun"))
+    parser.add_argument("--latest", action="store_true",
+                        help="install 忽略 larktun.lock.json，使用官方当前最新程序（未经设备实测）")
     parser.add_argument("--login-server", default="https://hs.larktun.com")
     parser.add_argument("--hostname", default="zte-sr7410")
     parser.add_argument("--web-port", type=int, default=80)
@@ -277,7 +279,7 @@ def main():
     try:
         ssh = SSH(args.client_dir.expanduser())
         if args.action == "install":
-            install(ssh, args.cache_dir.expanduser())
+            install(ssh, args.cache_dir.expanduser(), args.latest)
         elif args.action == "login":
             if not sys.stdin.isatty():
                 raise ValueError("请在交互终端运行 login，以隐藏 Auth Key 输入")

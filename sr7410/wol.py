@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 from .boot import make_boot_bundle
 from .larktun import SSH
-from .runtime import ROOT, fetch, write_archive
+from .runtime import ROOT, fetch, latest_packages, write_archive
 from .wol_patch import WOL_ROUTE, patch_app_js  # noqa: F401  (re-exported for tests)
 
 LOCK = json.loads((ROOT / "wol.lock.json").read_text())
@@ -31,11 +31,23 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def etherwake_binary(cache: Path) -> bytes:
-    """Return the pinned Entware etherwake, relocated onto the SSH runtime's libc."""
+def etherwake_binary(cache: Path, latest=False) -> bytes:
+    """Return Entware etherwake relocated onto the SSH runtime's libc.
+
+    latest=True resolves the current upstream package from the Entware index
+    (still checked against the index SHA256) instead of the pinned build.
+    """
     item = LOCK["etherwake"]
-    package = fetch({"filename": item["filename"], "sha256": item["sha256"]},
-                    item["url"].rsplit("/", 1)[0] + "/", cache)
+    base_url = item["url"].rsplit("/", 1)[0] + "/"
+    pinned = {"filename": item["filename"], "sha256": item["sha256"]}
+    if latest:
+        pinned = latest_packages(["etherwake"], base_url)[0]
+        cache = cache / "latest"
+        print(f"未锁定的最新包：{pinned['filename']}  SHA256 {pinned['sha256']}", flush=True)
+        stale = cache / pinned["filename"]
+        if stale.exists() and sha256(stale.read_bytes()) != pinned["sha256"]:
+            stale.unlink()
+    package = fetch(pinned, base_url, cache)
     with tarfile.open(fileobj=io.BytesIO(package), mode="r:gz") as ipk:
         members = [m for m in ipk.getmembers() if m.name.removeprefix("./") == "data.tar.gz"]
         if len(members) != 1 or not members[0].isfile():
@@ -45,8 +57,8 @@ def etherwake_binary(cache: Path) -> bytes:
             if len(found) != 1 or not found[0].isfile():
                 raise ValueError("etherwake binary missing from package")
             data = payload.extractfile(found[0]).read()
-    if len(data) != item["binary_bytes"] or sha256(data) != item["binary_sha256"]:
-        raise ValueError("Unexpected etherwake binary; refusing a different build")
+    if not latest and (len(data) != item["binary_bytes"] or sha256(data) != item["binary_sha256"]):
+        raise ValueError("Unexpected etherwake binary; use --latest to accept an untested build")
     if data[:6] != b"\x7fELF\x02\x01" or data[18:20] != b"\xb7\x00":
         raise ValueError("Expected a little-endian AArch64 ELF64")
     # Interpreter and RPATH only; /var/zsl is the SSH runtime's libc link.
@@ -58,13 +70,13 @@ def etherwake_binary(cache: Path) -> bytes:
     return result
 
 
-def build(stock_app: bytes, cache: Path, output: Path) -> Path:
+def build(stock_app: bytes, cache: Path, output: Path, latest=False) -> Path:
     if sha256(stock_app) != LOCK["firmware_app_js"]["sha256"]:
         raise ValueError("Untested firmware web UI (app.js SHA256 differs); refusing to patch")
     wol_js = (ROOT / "router/wol/wol.js").read_text()
     patched = patch_app_js(stock_app.decode(), wol_js).encode()
     files = {
-        "sbin/etherwake": etherwake_binary(cache),
+        "sbin/etherwake": etherwake_binary(cache, latest),
         "app.stock.js.gz": gzip.compress(stock_app, compresslevel=9, mtime=0),
         "app.patched.js.gz": gzip.compress(patched, compresslevel=9, mtime=0),
         "wol_data.lua": (ROOT / "router/wol/wol_data.lua").read_bytes(),
@@ -113,7 +125,7 @@ def stage(ssh):
             pass
 
 
-def install(ssh, cache: Path):
+def install(ssh, cache: Path, latest=False):
     ssh.run('test "$(id -u)" = 0 && test "$(uname -m)" = aarch64 && '
             "test -f " + SSH_BASE + "/VERSION && "
             'test "$(readlink /var/zsl)" = ' + SSH_BASE + "/lib && "
@@ -122,7 +134,7 @@ def install(ssh, cache: Path):
             "test ! -e " + PAGES + "/srp_table_modifier.lua")
     stock = ssh.read(APP_JS, limit=4 * 1024 * 1024)
     with tempfile.TemporaryDirectory(prefix="sr7410-wol-build-") as temporary:
-        archive = build(stock, cache, Path(temporary) / "wol.tar.gz")
+        archive = build(stock, cache, Path(temporary) / "wol.tar.gz", latest)
         with stage(ssh) as remote:
             print("通过 SSH 上传网络唤醒组件...", flush=True)
             ssh.upload(remote + "/payload.tar.gz", archive.read_bytes())
@@ -168,11 +180,13 @@ def main():
     parser.add_argument("--client-dir", type=Path, default=Path("private/ssh"))
     parser.add_argument("--ssh-host", help="改用 ~/.ssh/config 中已可登录的主机别名，例如 sr7410")
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/wol"))
+    parser.add_argument("--latest", action="store_true",
+                        help="install 忽略 wol.lock.json 中的 etherwake 版本，使用 Entware 当前最新包")
     args = parser.parse_args()
     try:
         ssh = RouterSSH(args.client_dir.expanduser(), args.ssh_host)
         if args.action == "install":
-            install(ssh, args.cache_dir.expanduser())
+            install(ssh, args.cache_dir.expanduser(), args.latest)
         elif args.action == "status":
             if not status(ssh):
                 parser.exit(1, "网页覆盖未生效；可运行 start。\n")

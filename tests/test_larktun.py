@@ -58,6 +58,13 @@ class LarktunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "static"):
             verify_binary(dynamic, item_for(dynamic))
 
+    def test_latest_skips_only_the_pinned_digest(self):
+        data = synthetic_elf()
+        verify_binary(data + b"upstream update", item_for(data), latest=True)
+        dynamic = synthetic_elf(True)
+        with self.assertRaisesRegex(ValueError, "static"):
+            verify_binary(dynamic, item_for(data), latest=True)
+
     def test_untrusted_cache_is_rejected_without_downloading(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)

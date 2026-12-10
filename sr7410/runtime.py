@@ -38,9 +38,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def relocate(name: str, data: bytes) -> bytes:
+def relocate(name: str, data: bytes, latest=False) -> bytes:
+    """latest=True skips only the pinned-binary hash; path counts and length still apply."""
     expected, lib_count, etc_count = PATCHES[name]
-    if sha(data) != expected:
+    if not latest and sha(data) != expected:
         raise ValueError(f"Unexpected upstream binary: {name}")
     if data.count(b"/opt/lib") != lib_count or data.count(b"/opt/etc") != etc_count:
         raise ValueError(f"Unexpected relocation counts: {name}")
@@ -131,11 +132,61 @@ def write_archive(destination: Path, files: dict[str, bytes], links: dict[str, s
                     archive.addfile(info)
 
 
-def build(destination=Path("build/ssh-runtime.tar.gz"), cache=Path(".cache/entware")) -> Path:
+def latest_packages(names, base_url: str) -> list[dict]:
+    """Resolve the current upstream filename and SHA256 of each package from the Entware index.
+
+    Downloads are then still checked against the index digest, but the result is
+    no longer the device-tested build recorded in the lock files.
+    """
+    index = download_bytes(base_url + "Packages", 16 * 1024 * 1024).decode("utf-8", "replace")
+    found = {}
+    for block in index.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(" "))
+        if fields.get("Package") in names:
+            found[fields["Package"]] = {
+                "name": fields["Package"], "version": fields.get("Version", ""),
+                "filename": fields["Filename"], "sha256": fields["SHA256sum"].lower(),
+            }
+    missing = [name for name in names if name not in found]
+    if missing:
+        raise ValueError("Packages missing from upstream index: " + ", ".join(missing))
+    return [found[name] for name in names]
+
+
+def download_bytes(url: str, limit: int) -> bytes:
+    if shutil.which("curl"):
+        result = subprocess.run(
+            ["curl", "--fail", "--location", "--silent", "--show-error", "--connect-timeout", "10",
+             "--max-time", "60", "--retry", "2", "--max-filesize", str(limit), url],
+            capture_output=True, timeout=200)
+        if result.returncode:
+            raise OSError(f"Download failed: {url}")
+        return result.stdout
+    with urllib.request.urlopen(url, timeout=60) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Unexpectedly large download")
+    return data
+
+
+def build(destination=Path("build/ssh-runtime.tar.gz"), cache=Path(".cache/entware"),
+          latest=False) -> Path:
     lock = json.loads((ROOT / "entware.lock.json").read_text())
+    packages, base_url = lock["packages"], lock["base_url"]
+    if latest:
+        # Separate cache: same-named rebuilt IPKs must never mix with pinned copies.
+        base_url = lock["upstream_base_url"].replace("http://", "https://")
+        packages = latest_packages([p["name"] for p in lock["packages"]], base_url)
+        cache = cache / "latest"
+        for package in packages:
+            print(f"未锁定的最新包：{package['filename']}  SHA256 {package['sha256']}", flush=True)
+            stale = cache / package["filename"]
+            # Entware rebuilds same-named packages; refresh instead of failing on old bytes.
+            if stale.exists() and sha(stale.read_bytes()) != package["sha256"]:
+                stale.unlink()
     files = {}
-    for package in lock["packages"]:
-        contents = package_files(fetch(package, lock["base_url"], cache))
+    for package in packages:
+        contents = package_files(fetch(package, base_url, cache))
         if files.keys() & contents.keys():
             raise ValueError("Duplicate files across packages")
         files.update(contents)
@@ -143,14 +194,14 @@ def build(destination=Path("build/ssh-runtime.tar.gz"), cache=Path(".cache/entwa
     if set(files) != expected:
         raise ValueError("Incomplete runtime")
     for name in PATCHES:
-        files[name] = relocate(name, files[name])
+        files[name] = relocate(name, files[name], latest)
     # Linux little-endian ELF64, AArch64 e_machine=183.
     binary = files["sbin/dropbear"]
     if binary[:6] != b"\x7fELF\x02\x01" or binary[18:20] != b"\xb7\x00":
         raise ValueError("Expected aarch64 ELF64")
     for path in sorted((ROOT / "router").glob("*.sh")):
         files[path.name] = path.read_bytes()
-    files["VERSION"] = b"sr7410-ssh-toolkit-1\n"
+    files["VERSION"] = b"sr7410-ssh-toolkit-1" + (b"-unpinned" if latest else b"") + b"\n"
     links = {"lib/" + name: target for name, target in LINKS.items()}
     links["sbin/dropbearkey"] = "dropbear"
     write_archive(destination, files, links)
@@ -161,9 +212,11 @@ def main():
     parser = argparse.ArgumentParser(description="构建固定版本、校验 SHA256 的独立 SSH 运行包")
     parser.add_argument("--output", type=Path, default=Path("build/ssh-runtime.tar.gz"))
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/entware"))
+    parser.add_argument("--latest", action="store_true",
+                        help="忽略 entware.lock.json，按 Entware 索引下载当前最新包（未经设备实测）")
     args = parser.parse_args()
     try:
-        output = build(args.output.expanduser(), args.cache_dir.expanduser())
+        output = build(args.output.expanduser(), args.cache_dir.expanduser(), args.latest)
     except (OSError, ValueError, tarfile.TarError) as exc:
         parser.exit(1, f"构建失败：{exc}\n")
     print(f"已构建：{output}\nSHA256：{sha(output.read_bytes())}")
