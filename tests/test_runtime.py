@@ -104,6 +104,16 @@ class RuntimeTests(unittest.TestCase):
                     self.assertEqual((member.uid, member.gid, member.uname, member.gname, member.mtime),
                                      (0, 0, "", "", 0))
 
+    def test_loader_and_binaries_are_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "runtime.tar.gz"
+            write_archive(path, {"lib/ld-2.27.so": b"ld", "sbin/dropbear": b"ELF",
+                                 "start.sh": b"#!/bin/sh\n", "settings.conf": b"x"}, {})
+            with tarfile.open(path) as output:
+                modes = {m.name: m.mode for m in output}
+            self.assertEqual(modes, {"lib/ld-2.27.so": 0o755, "sbin/dropbear": 0o755,
+                                     "start.sh": 0o755, "settings.conf": 0o644})
+
     def test_unknown_stock_bundle_rejected(self):
         with self.assertRaisesRegex(ValueError, "Untested"):
             make_boot_bundle(b"not the tested vendor bundle")
