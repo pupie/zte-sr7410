@@ -16,6 +16,9 @@ if [ -f /Plugin/sr7410-ssh/autostart.enabled ]; then
     if [ -f /Plugin/sr7410-larktun/autostart.enabled ]; then
         /Plugin/sr7410-larktun/start.sh >/var/sr7410-larktun-boot.log 2>&1 &
     fi
+    if [ -f /Plugin/sr7410-wol/autostart.enabled ]; then
+        /Plugin/sr7410-wol/start.sh >/var/sr7410-wol-boot.log 2>&1 &
+    fi
 fi
 # END SR7410 SSH AUTOSTART
 """

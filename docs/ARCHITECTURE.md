@@ -56,3 +56,19 @@ Larktun 安装器依赖已经配置的 SSH。构建器从官方 HTTPS 下载锁�
 共享启动钩子在 SSH 自启标记存在时启动 SSH，并在 Larktun 标记也存在时后台启动 Larktun。刷新入口前后均检查包归属与组件内容，只更新本仓库持有的快照与覆盖包，避免与原有 SSH 回退逻辑冲突。单独禁用 Larktun只移除自己的标记；禁用 SSH 自启会禁用整个共享入口。
 
 Larktun 卸载删除自己的程序、RAM 文件及节点状态，保留 SSH，控制台节点由用户另行清理。完整卸载应先处理 Larktun，再处理共享入口的 SSH。
+
+## 网页网络唤醒
+
+原厂网页由只读根分区上的 Vue 编译包（app.js）、Lua 字节码框架（thinklua）与数据模块（webmodules）组成；“应用”页的子项写死在 app.js 的路由表中，后端 `_type=vueData` 请求按 `page_mgr/srp_table_conf.lua` 白名单把 `_tag` 映射到数据文件，并由白名单项决定是否要求登录。
+
+前端：电脑端校验原厂 app.js 的 SHA256，将页面组件（router/wol/wol.js）前置到文件开头，并仅在“VPN”路由项之后插入一项“网络唤醒”。组件通过 webpack 运行时复用原厂表格、新建按钮、提交结果组件、混入、请求函数与语言包，因此样式与交互和原厂子页一致。未修改 index.html；替换后文件大小与时间变化使 ETag 改变，浏览器会自动取回新文件。
+
+后端：原厂 srp 白名单管理器在首次加载时以 `pcall(require)` 尝试读取 `page_mgr.srp_table_modifier`，该文件固件中不存在。工具在 RAM 中复制 page_mgr 目录并加入此修改器，以 bind mount 覆盖原目录，原厂文件本身不变。修改器调用幂等的 register.lua 登记 `sr7410_wol_data`（needLogin=true），数据文件为 /Plugin/sr7410-wol/wol_data.lua。
+
+httpd 只有一个常驻进程并保留 Lua 状态，白名单只在首次请求时加载一次；开机时 httpd 先于共享启动入口约 6 秒启动，安装时也早已加载。为此同时以单文件 bind mount 包装原厂 heartbeat_lua.lua（已登录页面每 10 秒请求一次，数据模块每次请求都会重新 dofile）：包装器先在 pcall 中调用 register.lua，再执行 RAM 中原厂心跳的副本，原有输出与返回值不变。页面首次读取数据前也会先请求一次心跳，因此安装后无需重启 httpd 或整机即可生效，开机时序不影响结果。不结束或重启 httpd：其父进程 pc 对异常退出的进程可能触发整机重启。
+
+接口安全：原厂模块的 CSRF 校验依赖 cmapi 写数据库函数的包装，本模块不写原厂数据库，因此每个 POST 都显式调用原厂 `secure_common.csrf_check` 校验会话 Token（原厂在每次 POST 后轮换 Token）。MAC 只接受一致分隔的六组十六进制并规范化，拒绝全零、广播与组播地址；名称要求 1～64 个字符的合法 UTF-8 且不含控制字符，输出统一 XML 转义。设备列表保存在 /Plugin/sr7410-wol/hosts.db（名称以十六进制编码，原子替换写入，最多 64 条）。唤醒只按记录 ID 查找已保存的 MAC，再次校验后与固定接口 br0 一起传给 etherwake。stop 删除 /var/sr7410-wol/active 后接口立即拒绝请求，即使登记项仍留在 httpd 内存中。
+
+发包：使用 Entware etherwake 1.09-5，锁定 IPK 与 ELF 的 SHA256；其仅依赖 libc 与 libgcc_s，与 SSH 运行库相同，因此只把 `/opt/lib` 等长替换为 `/var/zsl`（解释器与 RPATH 两处，长度不变）。以 `-b -i br0` 发送 EtherType 0x0842 的广播魔术包。Debian 版 etherwake 将以太网源地址设为目标 MAC，这与 OpenWrt luci-app-wol 所用程序相同；目标主机醒来后发出的首帧会让交换机重新学习。
+
+开机：共享启动入口新增受 /Plugin/sr7410-wol/autostart.enabled 控制的启动块，刷新方式与 Larktun 相同（核对覆盖包归属与原厂组件后替换）。start.sh 每次挂载前用 cmp 确认原厂 app.js 与安装时保存的副本一致，并确认固件未自带同名修改器，否则拒绝叠加。

@@ -295,6 +295,11 @@ def main():
                                 "kill -0 \"$(cat /var/sr7410-ssh/dropbear.pid)\" && echo 'SSH running'; "
                                 "else echo 'SSH stopped'; fi").strip())
             elif args.action == "uninstall-ssh":
+                # Network wake reuses this runtime's libc; removing SSH first would
+                # leave its page installed but unable to send packets.
+                if shell.run("test -e /Plugin/sr7410-wol && echo present || true").strip() == "present":
+                    raise ValueError("网络唤醒仍在使用 SSH 运行库；请先运行 "
+                                     "python scripts/wol_tool.py uninstall")
                 print(shell.run(BASE + "/uninstall.sh", timeout=30).strip())
     except (OSError, ValueError, RemoteError, EOFError, ET.ParseError,
             tarfile.TarError, subprocess.SubprocessError) as exc:

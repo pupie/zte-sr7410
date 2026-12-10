@@ -327,6 +327,52 @@ python scripts/larktun_tool.py uninstall
 
 更多端口、自启升级、证书、空间不足、只 ping 通和私网 SSH 主机校验问题，见 [完整指南](docs/LARKTUN.md)。
 
+## 12. 可选：在后台“应用”中增加“网络唤醒”
+
+在原厂网页 **应用 → VPN** 下方增加 **网络唤醒** 节点：可添加设备名称与 MAC（也可从已关联设备中选择），表格中每行有 **唤醒** 按钮，支持编辑与删除。**不重刷固件、不修改只读分区**：网页改动在 RAM 中通过 bind mount 叠加，停止或卸载后原厂页面立即恢复。
+
+前提：已完成第 7～9 节的 SSH 安装与 SSH 自启，并且固件网页与实测版本一致（工具会校验原厂 app.js 的 SHA256，不一致时拒绝安装）。
+
+~~~bash
+python scripts/wol_tool.py install
+python scripts/wol_tool.py status
+~~~
+
+如果你用 ~/.ssh/config 里自己的主机别名登录（而不是 private/ssh/ssh_config），在每条命令后加 `--ssh-host 别名`，例如 `--ssh-host sr7410`。
+
+安装后立即生效，无需重启：登录后台，打开 **应用 → 网络唤醒**。如页面未出现该节点，刷新浏览器即可。
+
+开机自动加载（与 Larktun 相同，接入本仓库共享的 SSH 自启入口，不自动重启）：
+
+~~~bash
+python scripts/wol_tool.py enable-autostart
+~~~
+
+随后自行重启路由器，登录后台确认节点与已保存设备仍在。
+
+停止、关闭自启与卸载：
+
+~~~bash
+python scripts/wol_tool.py stop                # 立即恢复原厂页面，保留已保存设备
+python scripts/wol_tool.py start               # 重新叠加
+python scripts/wol_tool.py disable-autostart
+python scripts/wol_tool.py uninstall           # 删除程序与已保存设备，SSH 保留
+~~~
+
+说明与限制：
+
+- 唤醒包由 Entware 的 etherwake（固定 1.09-5 版本与 SHA256）从 br0 以广播帧发出，复用 SSH 专用运行库，不依赖 Perl 或其他额外包。
+- 目标电脑需在 BIOS/UEFI 与网卡驱动中开启 Wake-on-LAN，并建议用网线连接 LAN 口；多数网卡在无线连接或完全断电时无法唤醒。
+- 后台接口沿用原厂登录校验，所有修改与唤醒请求另外校验会话 CSRF Token；只有已保存且再次校验过格式的 MAC 才会传给 etherwake。
+- 关闭共享 SSH 自启也会停止网络唤醒的开机加载。完全回退顺序为 **网络唤醒 / Larktun → SSH → 恢复原始配置**；网络唤醒复用 SSH 运行库，已安装网络唤醒时 `uninstall-ssh` 会拒绝执行。卸载网络唤醒只删除它自己的目录、挂载与开机标记，不影响 SSH 运行库、Larktun 和共享开机入口。
+
+不连接路由器也可以先在本机预览页面效果（只读镜像原厂前端，使用模拟数据）：
+
+~~~bash
+python scripts/wol_preview.py --fetch --host sr7410   # 首次：只读镜像前端到 private/
+python scripts/wol_preview.py                         # 打开 http://127.0.0.1:8410/#/app/application
+~~~
+
 ## 常见问题
 
 **能执行 SSH 命令，却出现 PTY allocation request failed / shell request failed？**
@@ -369,12 +415,16 @@ scripts/router.py               安装、验证、自启、状态和卸载入口
 scripts/check_public_tree.py    待发布文件隐私检查
 scripts/build_larktun.py        构建固定版本 Larktun 压缩包
 scripts/larktun_tool.py         安装、授权、状态、私网访问、自启与卸载
+scripts/wol_tool.py             网页网络唤醒：安装、状态、启停、自启与卸载
+scripts/wol_preview.py          不连接路由器的网络唤醒页面本地预览
 sr7410/                        电脑端实现
 router/                        路由器端启动、停止、安装与回退脚本
 entware.lock.json               固定 SSH Release 地址、原包版本和 SHA256
 third_party/ssh/                对应源码锁文件、许可与发布说明
 larktun.lock.json               固定 Larktun 版本、官方源和 SHA256
 router/larktun/                 Larktun 设备端脚本
+wol.lock.json                   固定原厂 app.js 与 etherwake 版本和 SHA256
+router/wol/                     网络唤醒页面、Lua 接口与设备端脚本
 docs/LARKTUN.md                 完整 Larktun 安装与远程访问指南
 docs/images/telnet-guide.png    操作说明图
 tests/                         完全合成的测试数据与本地模拟 Telnet 服务

@@ -18,7 +18,8 @@ def main():
                               r"linux-larktun[d]?-.*|.*\.(?:ipk|pem|key|authkey|tar\.gz))$")
     patterns = [
         ("private key material", re.compile(r"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----")),
-        ("literal home directory", re.compile(r"/(?:Users|home)/[A-Za-z0-9_.-]+/")),
+        # /home/httpd is the router's web root, not a personal home directory.
+        ("literal home directory", re.compile(r"/(?:Users|home)/(?!httpd/)[A-Za-z0-9_.-]+/")),
         ("literal SSH public key", re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{50,}={0,2}")),
         ("literal MAC address", re.compile(r"(?<![A-Za-z0-9])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![A-Za-z0-9])")),
         ("node private key", re.compile(r"(?:privkey|machinekey):[0-9a-fA-F]{32,}")),
