@@ -9,16 +9,20 @@ import tarfile
 
 STOCK_SHA256 = "a3cb1f4c29f1228f313b1b1f9385317fa8cc9cf58010c56b95acd10690eac241"
 MONITOR = "dlspeed_rt/dlspeed_monitor.sh"
+# Every tool that follows the /Plugin/sr7410-<name>/ convention and owns an
+# autostart.enabled flag is started here; adding a tool never changes the hook.
+PLUGIN_LOOP_MARKER = b"for flag in /Plugin/sr7410-*/autostart.enabled"
 HOOK = b"""#!/bin/sh
 # BEGIN SR7410 SSH AUTOSTART
 if [ -f /Plugin/sr7410-ssh/autostart.enabled ]; then
     /Plugin/sr7410-ssh/start.sh >/var/sr7410-ssh-boot.log 2>&1 &
-    if [ -f /Plugin/sr7410-larktun/autostart.enabled ]; then
-        /Plugin/sr7410-larktun/start.sh >/var/sr7410-larktun-boot.log 2>&1 &
-    fi
-    if [ -f /Plugin/sr7410-wol/autostart.enabled ]; then
-        /Plugin/sr7410-wol/start.sh >/var/sr7410-wol-boot.log 2>&1 &
-    fi
+    for flag in /Plugin/sr7410-*/autostart.enabled; do
+        dir=${flag%/autostart.enabled}
+        name=${dir#/Plugin/sr7410-}
+        case "$name" in ssh|''|*[!a-z0-9]*) continue;; esac
+        [ -f "$flag" ] && [ -f "$dir/start.sh" ] || continue
+        sh "$dir/start.sh" </dev/null >"/var/sr7410-$name-boot.log" 2>&1 &
+    done
 fi
 # END SR7410 SSH AUTOSTART
 """

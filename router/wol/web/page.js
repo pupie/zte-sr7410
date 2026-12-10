@@ -1,12 +1,12 @@
 /*
- * SR7410 "网络唤醒" (Wake-on-LAN) sub-page for 应用 → after VPN.
+ * SR7410 "网络唤醒" (Wake-on-LAN) plugin page: 应用 → after VPN.
  *
- * Loaded by prepending this file to the stock app.js. The patched route entry
- * calls window.SR7410_WOL(__webpack_require__) after chunk 0 is loaded, so the
+ * Registered in the shared web layer (router/web/loader.js), which builds the
+ * route and calls create(__webpack_require__) after chunk 0 is loaded, so the
  * page reuses the stock CustomTable / add button / submit result components,
  * mixins, request helper and language pack instead of copying them.
  *
- * Backend contract (_tag=sr7410_wol_data, router/wol/wol_data.lua):
+ * Backend contract (_tag=sr7410_wol_data, router/wol/web/data.lua):
  *   GET                         -> OBJ_WOL_ID instances: _InstID, Alias, MACAddress
  *   POST IF_ACTION=Apply        -> add (_InstID=-1) or edit; Alias, MACAddress
  *   POST IF_ACTION=Delete       -> _InstID
@@ -16,35 +16,20 @@
     "use strict";
 
     var TAG = "sr7410_wol_data";
-    var MAC_RE = /^([0-9A-Fa-f]{2})([:-])([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})\2([0-9A-Fa-f]{2})$/;
+    var S = window.SR7410;
+    var normalizeMac = S.normalizeMac;
 
-    function normalizeMac(value) {
-        var m = MAC_RE.exec((value || "").trim());
-        if (!m) return "";
-        var bytes = [m[1], m[3], m[4], m[5], m[6], m[7]].map(function (b) { return b.toUpperCase(); });
-        // Reject all-zero, broadcast and multicast addresses; none can be a NIC.
-        var joined = bytes.join("");
-        if (joined === "000000000000" || joined === "FFFFFFFFFFFF") return "";
-        if (parseInt(bytes[0], 16) & 1) return "";
-        return bytes.join(":");
-    }
-
-    window.SR7410_WOL = function (req) {
-        if (!document.getElementById("sr7410-wol-style")) {
-            // The stock theme sizes .el-button for forms; keep the in-table button compact.
-            // Styles are scoped to .sr7410-wol so stock pages are untouched.
-            var style = document.createElement("style");
-            style.id = "sr7410-wol-style";
-            style.textContent = [
-                ".el-button.wol-wake-btn{min-width:72px;width:auto;height:28px;line-height:1;padding:0 18px;font-size:13px}",
-                // Mobile card rows are 24px high; a taller button overlaps the divider below.
-                ".sr7410-wol .el-card .el-button.wol-wake-btn{height:22px;padding:0 14px;font-size:12px}",
-                // Stock add button aligns its icon to the text baseline, leaving "+" too high.
-                ".sr7410-wol .add-btn .el-button>span{display:inline-flex;align-items:center;justify-content:center}",
-                ".sr7410-wol .add-btn img.additem{margin:0 4px 0 0;vertical-align:middle}"
-            ].join("");
-            document.head.appendChild(style);
-        }
+    function create(req) {
+        // The stock theme sizes .el-button for forms; keep the in-table button compact.
+        // Styles are scoped to .sr7410-wol so stock pages are untouched.
+        S.style("sr7410-wol-style", [
+            ".el-button.wol-wake-btn{min-width:72px;width:auto;height:28px;line-height:1;padding:0 18px;font-size:13px}",
+            // Mobile card rows are 24px high; a taller button overlaps the divider below.
+            ".sr7410-wol .el-card .el-button.wol-wake-btn{height:22px;padding:0 14px;font-size:12px}",
+            // Stock add button aligns its icon to the text baseline, leaving "+" too high.
+            ".sr7410-wol .add-btn .el-button>span{display:inline-flex;align-items:center;justify-content:center}",
+            ".sr7410-wol .add-btn img.additem{margin:0 4px 0 0;vertical-align:middle}"
+        ]);
 
         var CustomTable = req("Uqc4").a;
         var itemaddBtn = req("jk+h").a;
@@ -141,18 +126,10 @@
                 },
                 getItemInfo: function () {
                     var self = this;
-                    // The wrapped stock heartbeat registers the endpoint in httpd's
-                    // long-lived Lua state; call it first so the very first load works.
-                    api.adaptRequestFunc("getPageLua", "GET", { _: new Date().getTime() }, "heartbeat_lua")
-                        .catch(function () {})
+                    S.ready(api)
                         .then(function () { return self.request("GET", { _: new Date().getTime() }); })
                         .then(function (xml) {
-                            var json = self.$x2js.xml2js(xml);
-                            var root = json && json.ajax_response_xml_root;
-                            // jsonToArray throws when the object has no instances (empty list).
-                            self.wolList = root && root.OBJ_WOL_ID && root.OBJ_WOL_ID.Instance
-                                ? util.jsonToArray(json, "OBJ_WOL_ID")
-                                : [];
+                            self.wolList = S.listOf(util, self.$x2js.xml2js(xml), "OBJ_WOL_ID");
                         }).catch(function (e) { util.ioDebug(e, "wol getItemInfo catch"); });
                 },
                 openDialog: function (type, values) {
@@ -225,22 +202,12 @@
                         return;
                     }
                     this.devicelisturl = img.devicelist_001;
-                    api.adaptRequestFunc("getPageLua", "GET", { _: new Date().getTime() }, "localnet_lan_access_lua").then(function (xml) {
+                    S.lanDevices(api, util, this.$x2js).then(function (list) {
                         var used = self.wolList.map(function (row) { return row.MACAddress; });
-                        var json = self.$x2js.xml2js(xml);
-                        var root = json && json.ajax_response_xml_root;
-                        var list = root && root.OBJ_LAN_ACCESS_ID && root.OBJ_LAN_ACCESS_ID.Instance
-                            ? util.jsonToArray(json, "OBJ_LAN_ACCESS_ID")
-                            : [];
                         self.macAddrArr = [];
                         list.forEach(function (dev) {
-                            var mac = normalizeMac(dev._LuQUID_MACAddress);
-                            if (!mac || used.indexOf(mac) > -1) return;
-                            self.macAddrArr.push({
-                                id: self.macAddrArr.length + 1,
-                                host_name: util.checkDevicesNameIsOrNotEmpty(dev._LuQUID_HostName, dev._LuQUID_MACAddress),
-                                mac_addr: mac
-                            });
+                            if (used.indexOf(dev.mac) > -1) return;
+                            self.macAddrArr.push({ id: self.macAddrArr.length + 1, host_name: dev.name, mac_addr: dev.mac });
                         });
                         self.itemArr.isShowMacRadio = true;
                     }).catch(function (e) {
@@ -366,7 +333,7 @@
                 ]);
             }
         };
-    };
+    }
 
-    window.SR7410_WOL.normalizeMac = normalizeMac;
+    window.SR7410_PLUGINS.push({ name: "wol", title: "网络唤醒", order: 10, create: create });
 })();

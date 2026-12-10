@@ -26,6 +26,18 @@ SSH 的固定包通过版本化 GitHub Release 保存，维护步骤与源码清
 - 网页或文件覆盖使用 bind mount，源文件位于 /var/sr7410-* 下。
 - 常驻进程是上述目录中的程序，或由 sh 执行的上述目录中的脚本。
 - /var 下的快捷链接指向上述目录。
-- 开机自启只在 sr7410/boot.py 的共享启动代码中增加受 /Plugin/sr7410-<名称>/autostart.enabled 控制的启动段。
+- 开机自启：共享启动代码会启动所有带 /Plugin/sr7410-<名称>/autostart.enabled 标记的工具的 start.sh，名称只用小写字母与数字，无需修改 sr7410/boot.py。
 
 确实无法遵守的内容（例如修改原厂文件之外的固定路径），在工具目录中提供 purge-hook.sh：清理时最先执行，DRY_RUN=1 表示只预览不修改。新增功能时请在 tests/test_purge.py 中确认它能被完整清理。
+
+## 新增网页插件
+
+在“应用”中增加页面时，新建 router/<名称>/，不要修改原厂文件或其他插件：
+
+- plugin.conf：`NAME=<名称>`、升级时保留的数据文件 `KEEP`、是否依赖 SSH 运行库 `NEEDS_SSH_LIBC`、所需空闲空间 `MIN_FREE_KB`。
+- web/page.js：调用 `window.SR7410_PLUGINS.push({name, title, order, create})`，create(req) 返回 Vue 组件；公共函数见 router/web/loader.js 的 `window.SR7410`。
+- web/data.lua（可选）：`local web = dofile("/Plugin/sr7410-web/lib.lua")`，再 `web.serve("<名称>", handler)`；接口标签自动为 `sr7410_<名称>_data`，登录与 CSRF 由共享层处理。
+- service.sh（可选）：`start` / `stop` 后台服务；purge-hook.sh（可选）：清理命名约定之外的内容（如防火墙链）。
+- 电脑端用 sr7410/plugin.py 的 `plugin_files`、`upload_and_run`、`lifecycle_main` 实现 sr7410/<名称>.py 与 scripts/<名称>_tool.py，安装前调用 `web.ensure(ssh, NAME)`（发现其他组件覆盖原厂网页时拒绝安装）。
+
+安装、启停、卸载、自启脚本统一来自 router/common/，用 `python scripts/web_preview.py` 可在本地预览全部插件页面。

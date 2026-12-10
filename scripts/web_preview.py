@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Local preview of the SR7410 应用 → 网络唤醒 page.
+"""Local preview of the SR7410 plugin pages under 应用 (网络唤醒, 上网控制, ...).
 
 Serves a read-only mirror of the router's own web frontend with a mock
 backend, so the new page renders with the stock layout and components.
 Nothing is written to the router; --fetch only reads the router's web root.
 
-    python scripts/wol_preview.py --fetch      # first run: mirror via `ssh sr7410`
-    python scripts/wol_preview.py              # then open http://127.0.0.1:8410/#/app/application
+    python scripts/web_preview.py --fetch      # first run: mirror via `ssh sr7410`
+    python scripts/web_preview.py              # then open http://127.0.0.1:8410/#/app/application
 """
 from __future__ import annotations
 
@@ -24,22 +24,33 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from sr7410.wol_patch import patch_app_js  # noqa: E402  (same patch as the router install)
+from sr7410.web_patch import assemble, patch_core  # noqa: E402  (same build as the router)
 
 DEFAULT_MIRROR = ROOT / "private" / "wol-preview" / "www"
-WOL_JS = ROOT / "router" / "wol" / "wol.js"
+LOADER = ROOT / "router" / "web" / "loader.js"
 APP_JS = "app.6beff39.js"
 TAG = "sr7410_wol_data"
+ACL_TAG = "sr7410_macacl_data"
+
+
+def build_app(stock: str) -> str:
+    """Every plugin page in the repository, assembled like router/web/refresh.sh."""
+    pages = {path.parent.parent.name: path.read_text(encoding="utf-8")
+             for path in (ROOT / "router").glob("*/web/page.js")}
+    return assemble(LOADER.read_text(encoding="utf-8"), pages, patch_core(stock))
 ROUTER_WEB_ROOT = "/home/httpd/public/jquery"
 
 
-def xml_response(objects: dict[str, list[dict[str, str]]] | None = None, ok: bool = True) -> str:
+def xml_response(objects: dict[str, list[dict[str, str]]] | None = None, ok: bool = True,
+                 fields: dict[str, str] | None = None) -> str:
     status = "SUCC" if ok else "FAIL"
     parts = [
         "<ajax_response_xml_root>",
         f"<IF_ERRORSTR>{status}</IF_ERRORSTR><IF_ERRORPARAM>{status}</IF_ERRORPARAM>",
         f"<IF_ERRORTYPE>{status}</IF_ERRORTYPE><IF_ERRORID>{0 if ok else -1}</IF_ERRORID>",
     ]
+    for key, value in (fields or {}).items():
+        parts.append(f"<{key}>{escape(value)}</{key}>")
     for name, rows in (objects or {}).items():
         if not rows:
             continue
@@ -71,7 +82,52 @@ class MockState:
             {"_LuQUID_HostName": "DESKTOP-GAMING", "_LuQUID_MACAddress": fake_mac(3)},
             {"_LuQUID_HostName": "", "_LuQUID_MACAddress": fake_mac(4)},
             {"_LuQUID_HostName": "NAS", "_LuQUID_MACAddress": fake_mac(2)},
+            {"_LuQUID_HostName": "本机笔记本", "_LuQUID_MACAddress": fake_mac(9)},
         ]
+        # Mirrors router/macacl/web/data.lua, including self-lockout refusal.
+        self.self_mac = fake_mac(9)
+        self.acl_mode = "off"
+        self.acl = [{"_InstID": "1", "List": "black", "Alias": "访客手机", "MACAddress": fake_mac(5)}]
+
+    def acl_locks_out(self, mode: str, rules: list[dict[str, str]]) -> bool:
+        listed = {(r["List"], r["MACAddress"]) for r in rules}
+        if mode == "black":
+            return ("black", self.self_mac) in listed
+        return mode == "white" and ("white", self.self_mac) not in listed
+
+    def acl_get(self) -> str:
+        with self.lock:
+            return xml_response({"OBJ_MACACL_ID": [dict(r) for r in self.acl]},
+                                fields={"Mode": self.acl_mode, "Applied": self.acl_mode,
+                                        "SelfMAC": self.self_mac})
+
+    def acl_post(self, form: dict[str, str]) -> str:
+        action, inst = form.get("IF_ACTION"), form.get("_InstID", "")
+        with self.lock:
+            mode, rules = self.acl_mode, [dict(r) for r in self.acl]
+            if action == "SetMode" and form.get("Mode") in ("off", "black", "white"):
+                mode = form["Mode"]
+            elif action == "Apply":
+                row = {"List": form.get("List", ""), "Alias": form.get("Alias", ""),
+                       "MACAddress": form.get("MACAddress", "")}
+                if any(r["List"] == row["List"] and r["MACAddress"] == row["MACAddress"]
+                       and r["_InstID"] != inst for r in rules):
+                    return xml_response(ok=False, fields={"ErrCode": "dup"})
+                if inst == "-1":
+                    rules.append({"_InstID": str(next(self.ids)), **row})
+                else:
+                    for r in rules:
+                        if r["_InstID"] == inst:
+                            r.update(row)
+            elif action == "Delete":
+                rules = [r for r in rules if r["_InstID"] != inst]
+            else:
+                return xml_response(ok=False, fields={"ErrCode": "invalid"})
+            if self.acl_locks_out(mode, rules):
+                return xml_response(ok=False, fields={"ErrCode": "self"})
+            self.acl_mode, self.acl = mode, rules
+            print(f"[mock] macacl mode={mode} rules={len(rules)}", flush=True)
+            return xml_response()
 
     def wol_post(self, form: dict[str, str]) -> str:
         action = form.get("IF_ACTION")
@@ -142,8 +198,7 @@ def make_handler(mirror: Path, state: MockState):
                      ".svg": "image/svg+xml", ".png": "image/png", ".gif": "image/gif",
                      ".woff": "font/woff", ".ttf": "font/ttf", ".html": "text/html"}
             if target.name == APP_JS:
-                patched = patch_app_js(target.read_text(encoding="utf-8"), WOL_JS.read_text(encoding="utf-8"))
-                return self.send(patched, types[".js"])
+                return self.send(build_app(target.read_text(encoding="utf-8")), types[".js"])
             return self.send(target.read_bytes(), types.get(target.suffix, "application/octet-stream"))
 
         def api(self, method: str, query: dict[str, list[str]], form: dict[str, str]) -> None:
@@ -172,6 +227,8 @@ def make_handler(mirror: Path, state: MockState):
                 with state.lock:
                     rows = [dict(item) for item in state.wol]
                 return self.send(xml_response({"OBJ_WOL_ID": rows}), xml)
+            if tag == ACL_TAG:
+                return self.send(state.acl_post(form) if method == "POST" else state.acl_get(), xml)
             return self.send(xml_response(), xml)
 
     return Handler
@@ -201,7 +258,7 @@ def main() -> None:
     app_js = args.mirror / "jquery" / "static" / "js" / APP_JS
     if not app_js.is_file():
         sys.exit(f"missing {app_js}; run with --fetch first")
-    patch_app_js(app_js.read_text(encoding="utf-8"), WOL_JS.read_text(encoding="utf-8"))
+    build_app(app_js.read_text(encoding="utf-8"))
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.mirror, MockState()))
     print(f"Preview: http://127.0.0.1:{args.port}/#/app/application", flush=True)

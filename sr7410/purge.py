@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 from .runtime import ROOT
-from .wol import RouterSSH
+from .plugin import RouterSSH
 
 SCRIPT = ROOT / "router/purge/purge.sh"
 REMOTE = "/var/sr7410-purge.sh"

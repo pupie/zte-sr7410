@@ -1,38 +1,20 @@
-import gzip
 import hashlib
 import io
 from pathlib import Path
 import tarfile
-import tempfile
 import unittest
 from unittest import mock
 
 from sr7410 import wol
 
-VPN = '{title:ri.vpn_001,component:function(){return x},name:"vpn",showSubPage:!0}'
-WOL_JS = "window.SR7410_WOL=function(){};\n"
-
-
 class StatusTest(unittest.TestCase):
     def test_not_installed_reports_cleanly_without_calling_missing_scripts(self):
         ssh = mock.Mock()
-        ssh.run.return_value = b"no\n"
+        ssh.run.return_value = b"\n"
         with mock.patch("builtins.print") as printed:
             self.assertFalse(wol.status(ssh))
         ssh.run.assert_called_once()
         printed.assert_called_once_with("网络唤醒未安装")
-
-
-class PatchAppJsTest(unittest.TestCase):
-    def test_prepends_component_and_adds_route_after_vpn(self):
-        patched = wol.patch_app_js("subitems:[" + VPN + "]}", WOL_JS)
-        self.assertTrue(patched.startswith(WOL_JS.rstrip() + "\n;"))
-        self.assertTrue(patched.endswith("subitems:[" + VPN + "," + wol.WOL_ROUTE + "]}"))
-
-    def test_rejects_unexpected_or_already_patched_builds(self):
-        for source in ("no vpn here", VPN + VPN, wol.patch_app_js(VPN, WOL_JS)):
-            with self.assertRaises(ValueError):
-                wol.patch_app_js(source, WOL_JS)
 
 
 def fake_ipk(binary: bytes) -> bytes:
@@ -73,29 +55,14 @@ class EtherwakeTest(unittest.TestCase):
 
 
 class BuildTest(unittest.TestCase):
-    def test_refuses_untested_firmware(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            with self.assertRaises(ValueError):
-                wol.build(b"different app.js", Path(temporary), Path(temporary) / "out.tar.gz")
-
-    def test_payload_contains_verified_stock_and_patched_app(self):
-        stock = ("x" + VPN).encode()
-        lock = dict(wol.LOCK["firmware_app_js"], sha256=hashlib.sha256(stock).hexdigest())
-        with tempfile.TemporaryDirectory() as temporary, \
-                mock.patch.dict(wol.LOCK, firmware_app_js=lock), \
-                mock.patch.object(wol, "etherwake_binary", return_value=b"ELF"):
-            output = wol.build(stock, Path(temporary), Path(temporary) / "out.tar.gz")
-            with tarfile.open(output) as archive:
-                names = set(archive.getnames())
-                stored = gzip.decompress(archive.extractfile("app.stock.js.gz").read())
-                patched = gzip.decompress(archive.extractfile("app.patched.js.gz").read()).decode()
-                etherwake_mode = archive.getmember("sbin/etherwake").mode
-        self.assertEqual(stored, stock)
-        self.assertIn(wol.WOL_ROUTE, patched)
-        self.assertEqual(etherwake_mode, 0o755)
+    def test_plugin_package_has_shared_lifecycle_page_and_endpoint(self):
+        with mock.patch.object(wol, "etherwake_binary", return_value=b"ELF"):
+            files = wol.build(Path("unused"))
         for name in ("install.sh", "start.sh", "stop.sh", "autostart.sh", "uninstall.sh",
-                     "wol_data.lua", "srp_table_modifier.lua", "register.lua", "heartbeat_wrapper.lua", "VERSION"):
-            self.assertIn(name, names)
+                     "plugin.conf", "web/page.js", "web/data.lua", "sbin/etherwake", "VERSION"):
+            self.assertIn(name, files)
+        self.assertIn(b'name: "wol"', files["web/page.js"])
+        self.assertNotIn("app.stock.js.gz", files)
 
 
 if __name__ == "__main__":

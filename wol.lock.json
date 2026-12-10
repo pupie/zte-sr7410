@@ -1,9 +1,4 @@
 {
-  "version": "sr7410-wol-1",
-  "firmware_app_js": {
-    "path": "/home/httpd/public/jquery/static/js/app.6beff39.js",
-    "sha256": "8de8cd3ab72b9992794150ad5d856c0ff37f9c385b6c77ab98c67e8caba13018"
-  },
   "etherwake": {
     "url": "https://bin.entware.net/aarch64-k3.10/etherwake_1.09-5_aarch64-3.10.ipk",
     "filename": "etherwake_1.09-5_aarch64-3.10.ipk",
