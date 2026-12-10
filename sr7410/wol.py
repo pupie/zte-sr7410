@@ -17,7 +17,7 @@ from .larktun import SSH
 from .runtime import ROOT, fetch, latest_packages, write_archive
 from .wol_patch import WOL_ROUTE, patch_app_js  # noqa: F401  (re-exported for tests)
 
-LOCK = json.loads((ROOT / "wol.lock.json").read_text())
+LOCK = json.loads((ROOT / "wol.lock.json").read_text(encoding="utf-8"))
 BASE = "/Plugin/sr7410-wol"
 SSH_BASE = "/Plugin/sr7410-ssh"
 OVERRIDE = "/Plugin/apps/dlspeed_rt.tar.gz"
@@ -73,7 +73,7 @@ def etherwake_binary(cache: Path, latest=False) -> bytes:
 def build(stock_app: bytes, cache: Path, output: Path, latest=False) -> Path:
     if sha256(stock_app) != LOCK["firmware_app_js"]["sha256"]:
         raise ValueError("Untested firmware web UI (app.js SHA256 differs); refusing to patch")
-    wol_js = (ROOT / "router/wol/wol.js").read_text()
+    wol_js = (ROOT / "router/wol/wol.js").read_text(encoding="utf-8")
     patched = patch_app_js(stock_app.decode(), wol_js).encode()
     files = {
         "sbin/etherwake": etherwake_binary(cache, latest),
@@ -126,12 +126,19 @@ def stage(ssh):
 
 
 def install(ssh, cache: Path, latest=False):
-    ssh.run('test "$(id -u)" = 0 && test "$(uname -m)" = aarch64 && '
-            "test -f " + SSH_BASE + "/VERSION && "
-            'test "$(readlink /var/zsl)" = ' + SSH_BASE + "/lib && "
-            "test ! -e " + BASE + " && test ! -L " + BASE + " && "
-            "test -f " + APP_JS + " && test -f " + HEARTBEAT + " && "
-            "test ! -e " + PAGES + "/srp_table_modifier.lua")
+    # Report the failing precondition instead of a bare "SSH operation failed".
+    checks = (
+        ('test "$(id -u)" = 0 && test "$(uname -m)" = aarch64', "需要 aarch64 路由器上的 root 账号"),
+        ("test -f " + SSH_BASE + "/VERSION && test \"$(readlink /var/zsl)\" = " + SSH_BASE + "/lib",
+         "需要先安装并启动本仓库的 SSH（第 7 节）"),
+        ("test ! -e " + BASE + " && test ! -L " + BASE,
+         "路由器上已安装网络唤醒；用 status 查看，或先 uninstall（会删除已保存设备）再安装"),
+        ("test -f " + APP_JS + " && test -f " + HEARTBEAT + " && test ! -e " + PAGES + "/srp_table_modifier.lua",
+         "原厂网页文件与实测固件不一致，拒绝安装"),
+    )
+    for command, message in checks:
+        if ssh.run(command + " && echo ok || echo no").strip() != b"ok":
+            raise ValueError(message)
     stock = ssh.read(APP_JS, limit=4 * 1024 * 1024)
     with tempfile.TemporaryDirectory(prefix="sr7410-wol-build-") as temporary:
         archive = build(stock, cache, Path(temporary) / "wol.tar.gz", latest)

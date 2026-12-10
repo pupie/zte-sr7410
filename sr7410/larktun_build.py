@@ -61,7 +61,7 @@ def download(item: dict, urls: list[str], cache: Path, latest=False) -> bytes:
 
 
 def build(output=Path("build/larktun-runtime.tar.gz"), cache=Path(".cache/larktun"), latest=False):
-    lock = json.loads((ROOT / "larktun.lock.json").read_text())
+    lock = json.loads((ROOT / "larktun.lock.json").read_text(encoding="utf-8"))
     if latest:
         # Never reuse pinned cache entries; latest downloads live in their own directory.
         cache = cache / "latest"

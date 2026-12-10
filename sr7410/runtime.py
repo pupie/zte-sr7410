@@ -171,7 +171,7 @@ def download_bytes(url: str, limit: int) -> bytes:
 
 def build(destination=Path("build/ssh-runtime.tar.gz"), cache=Path(".cache/entware"),
           latest=False) -> Path:
-    lock = json.loads((ROOT / "entware.lock.json").read_text())
+    lock = json.loads((ROOT / "entware.lock.json").read_text(encoding="utf-8"))
     packages, base_url = lock["packages"], lock["base_url"]
     if latest:
         # Separate cache: same-named rebuilt IPKs must never mix with pinned copies.

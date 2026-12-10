@@ -167,8 +167,8 @@ def configure_remote_ssh(ssh, client_dir):
            if isinstance(ipaddress.ip_address(ip), ipaddress.IPv4Address)]
     if not ips:
         raise ValueError("No assigned IPv4 address")
-    source = (client_dir / "ssh_config").read_text()
-    key = (client_dir / "known_hosts").read_text().split()
+    source = (client_dir / "ssh_config").read_text(encoding="utf-8")
+    key = (client_dir / "known_hosts").read_text(encoding="utf-8").split()
     port = re.search(r"(?m)^\s+Port ([0-9]+)$", source)
     if len(key) != 3 or key[1] != "ssh-ed25519" or port is None:
         raise ValueError("Expected this repository's generated SSH configuration and host key")

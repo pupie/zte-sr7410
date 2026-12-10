@@ -142,7 +142,7 @@ def make_handler(mirror: Path, state: MockState):
                      ".svg": "image/svg+xml", ".png": "image/png", ".gif": "image/gif",
                      ".woff": "font/woff", ".ttf": "font/ttf", ".html": "text/html"}
             if target.name == APP_JS:
-                patched = patch_app_js(target.read_text(), WOL_JS.read_text())
+                patched = patch_app_js(target.read_text(encoding="utf-8"), WOL_JS.read_text(encoding="utf-8"))
                 return self.send(patched, types[".js"])
             return self.send(target.read_bytes(), types.get(target.suffix, "application/octet-stream"))
 
@@ -201,7 +201,7 @@ def main() -> None:
     app_js = args.mirror / "jquery" / "static" / "js" / APP_JS
     if not app_js.is_file():
         sys.exit(f"missing {app_js}; run with --fetch first")
-    patch_app_js(app_js.read_text(), WOL_JS.read_text())
+    patch_app_js(app_js.read_text(encoding="utf-8"), WOL_JS.read_text(encoding="utf-8"))
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.mirror, MockState()))
     print(f"Preview: http://127.0.0.1:{args.port}/#/app/application", flush=True)
