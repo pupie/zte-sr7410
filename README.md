@@ -4,7 +4,16 @@
 
 完成 SSH 后，还可以按[第 11 节](#11-安装-larktun通过私网远程访问路由器)安装 Larktun，通过同一工作空间远程访问路由器网页和原生 SSH。完整说明见 [Larktun 安装指南](docs/LARKTUN.md)。
 
-还可以按[第 12 节](#12-可选在后台应用中增加网络唤醒)在原厂后台“应用”中增加“网络唤醒”页面。所有功能都**不刷机**，原理见[不刷机增加功能的原理](#不刷机增加功能的原理)。
+所有功能都**不刷机**，原理见[不刷机增加功能的原理](#不刷机增加功能的原理)。功能一览：
+
+| 功能 | 作用 | 章节 |
+| --- | --- | --- |
+| LAN Telnet | 离线修改配置备份，获得 root Shell | [第 2～5 节](#2-导出自己的-configbin) |
+| SSH | 独立 Dropbear、公钥认证、交互终端、可选开机自启 | [第 6～10 节](#6-准备自己的-ssh-密钥) |
+| Larktun | 通过私网远程访问路由器网页、SSH 与家庭 LAN | [第 11 节](#11-安装-larktun通过私网远程访问路由器) |
+| 网页网络唤醒 | 后台“应用 → VPN”下新增“网络唤醒”，一键唤醒局域网电脑 | [第 12 节](#12-可选在后台应用中增加网络唤醒) |
+| 一键清理 | 转让或彻底回退前删除本仓库在路由器上的全部内容 | [一键清理](#转让或出售前一键清理) |
+| 使用最新上游版本 | 锁定版本下架时改用 Entware / Larktun 当前版本 | [--latest](#使用上游最新版本--latest) |
 
 **每台路由器必须使用自己的配置备份和自己的 SSH 密钥。仓库不提供任何真实设备的 config.bin、密码、主机密钥、授权公钥或远程访问凭据。**
 
@@ -25,6 +34,7 @@
 | 自启原理 | 原厂测速组件覆盖包入口；已验证重启后启动 SSH |
 | Larktun | ARM64 静态程序、闪存压缩 / RAM 解压、用户态模式；端口使用 TCP Serve |
 | 网页网络唤醒 | 应用 → VPN 下新增节点；RAM 叠加原厂网页，重启后自动恢复，已实测唤醒 |
+| 一键清理 | 合成文件系统测试与本机预览（--dry-run）通过；尚未在设备上实际执行 |
 | 本仓库的通用安装器 | 从实测步骤整理；见 [验证记录](docs/VALIDATION.md)，需按本文完成本机验收 |
 | 电脑端验证 | macOS / Python 3.10、3.12、3.13；Linux 与 Windows 完整设备安装未实测 |
 | 其他型号 / 固件 | 未验证；配置格式或原厂组件不符时脚本停止 |
@@ -51,11 +61,13 @@ SSH、Larktun、网络唤醒各自安装在 /Plugin 下的独立目录。系统 
 
 **3. 借用原厂插件覆盖入口实现开机启动。** 原厂启动脚本 /etc/init.norm 在启动测速组件时，若 /Plugin/apps/dlspeed_rt.tar.gz 存在，就优先解压它，否则使用固件自带的版本。这是厂商留给插件在线更新的位置，而它在可写分区上。安装器读取原厂组件并校验其 SHA256，只在其中 dlspeed_monitor.sh 的开头加入几行启动代码，其余内容与权限不变，再放到这个位置。之后每次开机，原厂照常运行测速组件，同时执行这几行代码，按各自的开关标记依次启动 SSH、Larktun 和网络唤醒。启用前会核对覆盖包归属，绝不替换其他软件放置的包；关闭 SSH 自启即删除覆盖包，系统回到固件自带组件。
 
+注意，/Plugin/apps 同时是原厂第三方插件容器（LXC）根文件系统的可写层，容器内的插件可以看到这个覆盖包。这是厂商更新位置本身的性质，原厂推送的组件更新同样如此；本仓库的程序、密钥与节点身份因此放在容器外的 /Plugin/sr7410-* 中。另外，监控脚本由原厂测速守护进程 dlspeedplugind 启动；在 App 或后台关闭测速功能后它是否仍会启动尚未验证，关闭测速后请重启一次确认 SSH 等仍能自启。
+
 **4. 在内存中叠加网页，而不是修改网页文件。** Linux 的 bind mount 可以把一个文件或目录“盖”在另一个路径上。网络唤醒每次启动时，把修改后的网页脚本和接口登记文件复制到 /var（内存），再盖到原厂只读路径上；网页服务读到的是新版本，固件里的原文件纹丝不动。重启后覆盖自然消失，由第 3 步的开机代码重新建立；叠加前会用 cmp 核对原厂文件与安装时一致，固件变化时拒绝叠加并保持原厂页面。网页前端以原厂 Vue 组件拼出新节点，后端借用原厂 Lua 框架预留的白名单扩展点，并沿用原厂登录与 CSRF 校验。
 
 闪存磨损方面：开机与日常运行时，本仓库只写内存。原厂本来每次开机就会把约 3.2 MB 的测速组件解压到 /Plugin，加入启动代码后数量基本不变；只有安装、启用自启、修改网络唤醒设备列表等主动操作才写闪存。日志全部在内存中，Larktun 日志另有 1 MiB 上限的轮转。
 
-**局限：** 恢复出厂设置、清空 /Plugin，或厂商推送了新的测速组件或固件时，以上改动可能失效。各工具在检测到原厂文件变化时会拒绝覆盖，不会破坏后台，重新适配后再安装即可。
+**局限：** 恢复出厂设置会清空 /Plugin/apps/（含本仓库的开机覆盖包）并恢复 Telnet 开关，所有功能随之失效，但 /Plugin/sr7410-* 下的文件、密钥与节点身份会保留；转让前请先运行[一键清理](#转让或出售前一键清理)。厂商推送新的测速组件或固件时，改动也可能失效。各工具在检测到原厂文件变化时会拒绝覆盖，不会破坏后台，重新适配后再安装即可。
 
 ## 1. 准备电脑
 
@@ -252,7 +264,7 @@ python scripts/router.py status --host 192.168.5.1 --config private/telnet/confi
 
 ## 10. 停用与回退
 
-如果已安装第 11 节的 Larktun，完整回退时先卸载 Larktun，再卸载 SSH；两者共用自启入口。
+如果已安装第 11 节的 Larktun 或第 12 节的网络唤醒，完整回退时先卸载它们，再卸载 SSH；它们共用 SSH 的自启入口，网络唤醒还复用 SSH 运行库（已安装网络唤醒时 uninstall-ssh 会拒绝执行）。也可以直接运行[一键清理](#转让或出售前一键清理)一次性完成。
 
 只关闭自启：
 
@@ -272,6 +284,8 @@ RAM 中的 PTY 挂载保留到下一次重启；不会改变系统 /dev。上述
 
 关闭 Telnet：在管理后台恢复**你自己的原始 config.bin** 并重启。恢复用户配置不会自动删除 /Plugin 中安装的软件或覆盖包；如需全部回退，应先卸载 SSH，再恢复原配置。
 
+恢复出厂设置同样关闭 Telnet，并会删除 /Plugin/apps/ 中的开机覆盖包，但 /Plugin/sr7410-* 下的程序、密钥和节点身份会保留，详见[常见问题](#常见问题)。
+
 ## 11. 安装 Larktun，通过私网远程访问路由器
 
 请先完成 SSH 登录、verify-ssh 和第 9 节的 SSH 自启配置。安装、停止和卸载期间使用局域网 SSH 连接。
@@ -287,7 +301,7 @@ python -m pip install -r requirements.txt
 python scripts/larktun_tool.py install
 ~~~
 
-安装器下载并校验 larktun.lock.json 固定版本，通过加密 SSH 传输，不上传 Auth Key、账号或旧节点状态。需要约 29 MiB 的压缩程序空间，外加 4 MiB 闪存余量，以及安装期间至少 128 MiB 可用 RAM。已有安装会被保留并停止操作。
+安装器下载并校验 larktun.lock.json 固定版本，通过加密 SSH 传输，不上传 Auth Key、账号或旧节点状态。官方下载站已更新、锁定版本校验失败时，加 `--latest` 使用当前版本（见[使用上游最新版本](#使用上游最新版本--latest)）。压缩程序约需 15～29 MiB 闪存空间（视版本，当前版本约 15 MiB），外加 4 MiB 余量，以及安装期间至少 128 MiB 可用 RAM。已有安装会被保留并停止操作。
 
 在 [Larktun 控制台与官方说明](https://docs.larktun.com/docs/getting-started/linux-install-larktun)对应的工作空间中，为这台设备生成独立的一次性 Auth Key，然后在自己的交互终端执行：
 
@@ -345,7 +359,11 @@ python scripts/larktun_tool.py disable-autostart
 python scripts/larktun_tool.py stop
 ~~~
 
-重新运行 start 可使用设备保存的状态恢复连接。清除该节点全部 Serve 转发用 reset-serve。彻底卸载 Larktun：
+重新运行 start 可使用设备保存的状态恢复连接。
+
+运行时文件只在内存中：程序解压到 /var/sr7410-larktun；--statedir 也指向内存中的 /var/sr7410-larktun/state（保存网络锁、证书和 DERP 缓存，本方案不依赖其持久化），节点身份仍保存在闪存上的 larktund.state。daemon.log 超过 1 MiB 时自动转存为 daemon.log.1 并清空，最多占用约 2 MiB 内存。
+
+如果电脑是通过 Larktun 的子网路由访问路由器（例如 192.168.x.1 的路由经过 Larktun 隧道），停止、启动或卸载 Larktun 会切断当前 SSH 会话，命令看起来会卡住；此时路由器端通常已完成操作。请改用直连局域网执行这些命令。清除该节点全部 Serve 转发用 reset-serve。彻底卸载 Larktun：
 
 ~~~bash
 python scripts/larktun_tool.py uninstall
@@ -401,6 +419,24 @@ python scripts/wol_preview.py --fetch --host sr7410   # 首次：只读镜像前
 python scripts/wol_preview.py                         # 打开 http://127.0.0.1:8410/#/app/application
 ~~~
 
+## 转让或出售前：一键清理
+
+原厂恢复出厂只清空 /Plugin/apps/，本仓库安装在 /Plugin/sr7410-* 的程序、SSH 主机密钥、授权公钥、Larktun 节点身份和网络唤醒设备列表都会留在闪存上（详见[不刷机增加功能的原理](#不刷机增加功能的原理)）。转让、出售或彻底回退前，先运行：
+
+~~~bash
+python scripts/purge_all.py --dry-run     # 先预览将删除的内容，不做修改
+python scripts/purge_all.py               # 输入 PURGE 确认后执行
+~~~
+
+使用 ~/.ssh/config 别名时加 `--ssh-host 别名`。一次完成：卸下网络唤醒的网页覆盖；删除本仓库的开机覆盖包，并把已解压的测速监控脚本恢复为原厂版本；删除全部 /Plugin/sr7410-* 目录与 /var 中的运行文件、日志和链接；最后停止 Larktun 与 SSH 监听。
+
+- 只删除本仓库的路径。开机覆盖包只有与 SSH 记录的副本一致，或包含本仓库启动代码时才删除；其他软件放置的包保留。
+- 不依赖各工具自己的卸载脚本，因此恢复出厂后残留、安装失败的半成品也能清理。
+- 按命名约定自动发现：所有 /Plugin/sr7410-* 与 /var/sr7410-* 内容、源自这些目录的网页覆盖、指向它们的链接及从中运行的进程。以后新增功能遵守[约定](CONTRIBUTING.md#新增路由器端功能的命名约定)即可被清理，无需修改清理命令。
+- 脚本先上传到路由器内存再独立执行，忽略连接断开；会切断当前连接的服务最后才停止。建议在局域网而非 Larktun 连接下执行，以便看到完整输出。
+- 完成后 SSH 不再可用；随后在后台恢复出厂设置，清除用户配置中的 Telnet 开关与内存残留。
+- 电脑上的 private/ssh、~/.ssh/config 中的相关条目和 Larktun 控制台中的节点需另行删除。
+
 ## 使用上游最新版本（--latest）
 
 Entware 和 Larktun 官方下载站都会更新：旧版本可能下架，同名包也可能被重新构建，导致锁定文件中的 SHA256 不再匹配，默认安装因此停止。确认接受未经本设备实测的新版本时，可加 `--latest`：
@@ -440,7 +476,17 @@ python scripts/wol_tool.py install --latest
 
 下载失败时检查电脑是否能访问 GitHub Releases 及其附件下载域名。也可从 [ssh-deps-v1](https://github.com/OwnDing/zte-sr7410/releases/tag/ssh-deps-v1) 手动下载锁文件列出的六个 .ipk，放入 .cache/entware 或通过 --cache-dir 指定其他目录。已存在但不匹配的缓存会被拒绝；只删除对应的损坏缓存后从固定 Release 重新下载。无需在路由器上下载源码附件。
 
-绝不能通过关闭哈希校验、把 SHA256 改成临时下载文件的值、或者仅换成新版 Dropbear 来绕过错误。完整来源、对应源码、许可和维护方法见 [SSH 固定依赖说明](third_party/ssh/README.md)。
+绝不能通过关闭哈希校验、把 SHA256 改成临时下载文件的值、或者仅换成新版 Dropbear 来绕过错误。完整来源、对应源码、许可和维护方法见 [SSH 固定依赖说明](third_party/ssh/README.md)。如确需使用 Entware 当前版本，使用 `--latest` 参数（见[使用上游最新版本](#使用上游最新版本--latest)），它仍按 Entware 索引校验，并保留其他全部检查。
+
+**恢复出厂设置后会怎样？怎么重新启用或清理？**
+
+原厂恢复出厂只执行 `rm -rf /apps/apps/*`（即清空 /Plugin/apps/），并恢复默认用户配置：开机覆盖包被删除、Telnet 关闭，SSH、Larktun 和网络唤醒都不再启动，后台恢复原厂页面。但 /Plugin/sr7410-* 不在该目录中，程序、SSH 主机密钥、授权公钥、Larktun 节点身份和网络唤醒设备列表都会保留。
+
+要清理残留：重新导入第 3 节生成的 Telnet 配置，通过 Telnet 执行 /Plugin/sr7410-ssh/start.sh 临时启动 SSH，再运行 `python scripts/purge_all.py`（恢复出厂流程依据原厂程序分析整理，尚未在设备上实测）。之后如需重新使用，按 README 从 SSH 开始重新安装。转让或出售路由器前，应先运行一键清理，再恢复出厂。
+
+**重启或卸载 Larktun 时 SSH 命令卡住？**
+
+电脑可能是经由 Larktun 隧道访问路由器的。停止 larktund 会切断连接，客户端一直等待；路由器端操作通常已完成。改用直连局域网，再用 status 确认结果。
 
 **提示 /var/zsl 被其他软件使用？**
 
@@ -466,6 +512,8 @@ scripts/build_larktun.py        构建固定版本 Larktun 压缩包
 scripts/larktun_tool.py         安装、授权、状态、私网访问、自启与卸载
 scripts/wol_tool.py             网页网络唤醒：安装、状态、启停、自启与卸载
 scripts/wol_preview.py          不连接路由器的网络唤醒页面本地预览
+scripts/purge_all.py            一键清理本仓库在路由器上的全部内容
+router/purge/purge.sh           清理脚本（路由器端执行）
 sr7410/                        电脑端实现
 router/                        路由器端启动、停止、安装与回退脚本
 entware.lock.json               固定 SSH Release 地址、原包版本和 SHA256
@@ -475,6 +523,9 @@ router/larktun/                 Larktun 设备端脚本
 wol.lock.json                   固定原厂 app.js 与 etherwake 版本和 SHA256
 router/wol/                     网络唤醒页面、Lua 接口与设备端脚本
 docs/LARKTUN.md                 完整 Larktun 安装与远程访问指南
+docs/ARCHITECTURE.md            各功能的实现与安全边界
+docs/VALIDATION.md              设备验证记录与验收边界
+CONTRIBUTING.md                 提交规范与新增功能的命名约定
 docs/images/telnet-guide.png    操作说明图
 tests/                         完全合成的测试数据与本地模拟 Telnet 服务
 private/                       本机私有文件，Git 忽略
