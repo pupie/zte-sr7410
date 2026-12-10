@@ -1,4 +1,4 @@
-# 中兴 BE7200 Pro+ / SR7410：Telnet、SSH、Larktun 与网页网络唤醒
+# 中兴 BE7200 Pro+ / SR7410：Telnet、SSH、Larktun 与网页网络唤醒、上网控制
 
 一套面向 **ZXSLC SR7410、原厂固件 V1.0.0.7B4.8000** 的配置备份法工具：离线修改 config.bin 开启局域网 Telnet，再安装独立运行的 Dropbear SSH，包含交互终端 PTY 修复、可选开机自启与卸载。
 
