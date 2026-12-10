@@ -140,7 +140,15 @@ def latest_packages(names, base_url: str) -> list[dict]:
     Downloads are then still checked against the index digest, but the result is
     no longer the device-tested build recorded in the lock files.
     """
-    index = download_bytes(base_url + "Packages", 16 * 1024 * 1024).decode("utf-8", "replace")
+    url = base_url + "Packages"
+    print(f"正在下载 Entware 索引 {url}（约 1 MB，网络慢时可能需要几分钟）…", flush=True)
+    try:
+        # The index is ~1 MB and bin.entware.net can be slow; the 60 s default is too short.
+        index = download_bytes(url, 16 * 1024 * 1024, max_time=300, retries=1)
+    except OSError as exc:
+        raise OSError(f"下载 Entware 索引失败或超时：{url}。网络慢时可去掉 --latest，"
+                      "改用锁文件中已实测的固定版本") from exc
+    index = index.decode("utf-8", "replace")
     found = {}
     for block in index.split("\n\n"):
         fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(" "))
@@ -155,16 +163,19 @@ def latest_packages(names, base_url: str) -> list[dict]:
     return [found[name] for name in names]
 
 
-def download_bytes(url: str, limit: int) -> bytes:
+def download_bytes(url: str, limit: int, max_time=60, retries=2) -> bytes:
     if shutil.which("curl"):
-        result = subprocess.run(
-            ["curl", "--fail", "--location", "--silent", "--show-error", "--connect-timeout", "10",
-             "--max-time", "60", "--retry", "2", "--max-filesize", str(limit), url],
-            capture_output=True, timeout=200)
+        try:
+            result = subprocess.run(
+                ["curl", "--fail", "--location", "--silent", "--show-error", "--connect-timeout", "10",
+                 "--max-time", str(max_time), "--retry", str(retries), "--max-filesize", str(limit), url],
+                capture_output=True, timeout=(max_time + 10) * (retries + 1) + 20)
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(f"Download timed out: {url}") from exc
         if result.returncode:
             raise OSError(f"Download failed: {url}")
         return result.stdout
-    with urllib.request.urlopen(url, timeout=60) as response:
+    with urllib.request.urlopen(url, timeout=max_time) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("Unexpectedly large download")

@@ -87,6 +87,16 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 latest_packages(["libssp"], "https://mirror.invalid/")
 
+    def test_latest_index_announces_download_and_hints_on_timeout(self):
+        from contextlib import redirect_stdout
+        output = io.StringIO()
+        with patch("sr7410.runtime.download_bytes", side_effect=OSError("timeout")) as download, \
+                redirect_stdout(output):
+            with self.assertRaisesRegex(OSError, "--latest"):
+                latest_packages(["libc"], "https://mirror.invalid/")
+        self.assertIn("正在下载 Entware 索引", output.getvalue())
+        self.assertGreater(download.call_args.kwargs["max_time"], 60)
+
     def test_ipk_only_reads_allowlist(self):
         payload = archive([("../../outside", b"evil", 0o755),
                            ("./opt/sbin/dropbear", b"ELF", 0o755)])
