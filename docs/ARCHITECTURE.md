@@ -55,6 +55,8 @@ Larktun 安装器依赖已经配置的 SSH。构建器从官方 HTTPS 下载锁�
 
 共享启动钩子在 SSH 自启标记存在时启动 SSH，并在 Larktun 标记也存在时后台启动 Larktun。刷新入口前后均检查包归属与组件内容，只更新本仓库持有的快照与覆盖包，避免与原有 SSH 回退逻辑冲突。单独禁用 Larktun只移除自己的标记；禁用 SSH 自启会禁用整个共享入口。
 
+larktund 以 --state 指向闪存上的身份文件，并显式以 --statedir 指向 /var/sr7410-larktun/state。未指定时该版本无法推导状态目录，会持续输出 network-lock 提示；该目录只存放网络锁、证书、DERP 地图缓存与 Taildrop 临时文件，本方案均不依赖其持久化，放在内存中可避免闪存写入。
+
 Larktun 卸载删除自己的程序、RAM 文件及节点状态，保留 SSH，控制台节点由用户另行清理。完整卸载应先处理 Larktun，再处理共享入口的 SSH。
 
 ## 网页网络唤醒
