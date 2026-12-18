@@ -39,21 +39,35 @@ unpack_binary larktund "$LARKTUND_BYTES"
 export SSL_CERT_FILE="$BASE/ca-certificates.crt"
 export TS_LOGS_DIR="$RUN"
 export GOMEMLIMIT=128MiB
-# Append mode lets the watcher below truncate the log without leaving the
-# daemon writing at its old offset.
-: > "$RUN/daemon.log"
+# Keep logs across a manual restart. The filter opens the file in append mode
+# for each line, so the watcher can rotate it without a stale write offset.
+: >> "$RUN/daemon.log"
 # Node identity stays in the flash state file. --statedir must be explicit:
 # otherwise larktund logs "network-lock unavailable; no state directory" every
 # few seconds. It holds only network-lock, certificate and Taildrop data, none
 # of which this setup uses, so it lives in RAM and never writes to flash.
 mkdir -p "$RUN/state"
 chmod 700 "$RUN/state"
-"$RUN/larktund" --tun=userspace-networking --state="$BASE/larktund.state" \
-    --statedir="$RUN/state" \
-    --socket="$RUN/larktund.sock" --port=41641 \
-    </dev/null >> "$RUN/daemon.log" 2>&1 &
-pid=$!
-echo "$pid" > "$RUN/larktund.pid"
+(
+    "$RUN/larktund" --tun=userspace-networking --state="$BASE/larktund.state" \
+        --statedir="$RUN/state" \
+        --socket="$RUN/larktund.sock" --port=41641 \
+        </dev/null 2>&1 &
+    pid=$!
+    echo "$pid" > "$RUN/larktund.pid"
+    wait "$pid"
+) | "$BASE/filter-log.sh" "$RUN/daemon.log" >> "$RUN/daemon.log" 2>&1 &
+log_filter_pid=$!
+attempt=0
+until [ -s "$RUN/larktund.pid" ]; do
+    kill -0 "$log_filter_pid" 2>/dev/null || {
+        echo "Daemon logger stopped unexpectedly" >&2; exit 1;
+    }
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 10 ] || { echo "Daemon PID not ready" >&2; exit 1; }
+    sleep 1
+done
+pid=$(cat "$RUN/larktund.pid")
 attempt=0
 until [ -S "$RUN/larktund.sock" ]; do
     kill -0 "$pid" || { echo "Daemon failed; inspect /var/sr7410-larktun/daemon.log" >&2; exit 1; }

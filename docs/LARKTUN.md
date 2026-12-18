@@ -284,7 +284,7 @@ python scripts/larktun_tool.py uninstall
 /Plugin/sr7410-larktun/start.sh
 ~~~
 
-日志在 /var/sr7410-larktun/daemon.log，自启日志在 /var/sr7410-larktun-boot.log。日志只在内存（/var 为与原厂服务共用的约 85 MB tmpfs），不写闪存；守护进程每天约产生 0.8 MB 日志（启动时显式指定内存中的 --statedir，消除了此前约占七成的 network-lock 提示），start.sh 启动的监视进程每分钟检查一次，超过 1 MiB 时把内容移到 daemon.log.1 并清空当前日志，因此最多占用约 2 MiB。日志可能含账号或节点信息，发布前人工脱敏。不要上传 larktund.state 或完整状态 JSON。
+日志在 /var/sr7410-larktun/daemon.log，自启日志在 /var/sr7410-larktun-boot.log。日志只在内存（/var 为与原厂服务共用的约 85 MB tmpfs），不写闪存。start.sh 会过滤守护进程重复输出的 `[RATELIMIT]` 行，只保留其他诊断信息；监视进程每分钟检查一次，日志超过 1 MiB 时移到 daemon.log.1 并清空当前文件，因此最多占用约 2 MiB。日志可能含账号或节点信息，发布前人工脱敏。不要上传 larktund.state 或完整状态 JSON。
 
 ## 常见问题
 
